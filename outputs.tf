@@ -12,3 +12,8 @@ output "render_function_name" {
   description = "Name of the render Lambda function"
   value       = aws_lambda_function.render.function_name
 }
+
+output "ecr_repository_url" {
+  description = "URL of the render image repository"
+  value       = aws_ecr_repository.render.repository_url
+}

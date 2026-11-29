@@ -5,3 +5,5 @@ crash.log
 *.tfvars
 build/
 response.json
+node_modules/
+*.pdf
