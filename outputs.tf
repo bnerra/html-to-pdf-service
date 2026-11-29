@@ -7,3 +7,8 @@ output "bucket_arn" {
   description = "ARN of the PDF output bucket"
   value       = aws_s3_bucket.pdf_output.arn
 }
+
+output "render_function_name" {
+  description = "Name of the render Lambda function"
+  value       = aws_lambda_function.render.function_name
+}
