@@ -10,7 +10,7 @@ resource "aws_lambda_function" "render" {
   image_uri     = "${aws_ecr_repository.render.repository_url}:${var.render_image_tag}"
   architectures = ["x86_64"]
   timeout       = 60
-  memory_size   = 2048
+  memory_size   = 1536
 
   environment {
     variables = {
