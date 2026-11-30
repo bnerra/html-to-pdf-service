@@ -1,23 +1,16 @@
-data "archive_file" "render_lambda" {
-  type        = "zip"
-  source_dir  = "${path.module}/src/render"
-  output_path = "${path.module}/build/render.zip"
-}
-
 resource "aws_cloudwatch_log_group" "render_lambda" {
   name              = "/aws/lambda/${local.name_prefix}-render"
   retention_in_days = 7
 }
 
 resource "aws_lambda_function" "render" {
-  function_name    = "${local.name_prefix}-render"
-  role             = aws_iam_role.render_lambda.arn
-  runtime          = "nodejs22.x"
-  handler          = "index.handler"
-  filename         = data.archive_file.render_lambda.output_path
-  source_code_hash = data.archive_file.render_lambda.output_base64sha256
-  timeout          = 10
-  memory_size      = 256
+  function_name = "${local.name_prefix}-render"
+  role          = aws_iam_role.render_lambda.arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.render.repository_url}:${var.render_image_tag}"
+  architectures = ["x86_64"]
+  timeout       = 60
+  memory_size   = 2048
 
   environment {
     variables = {

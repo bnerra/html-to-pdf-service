@@ -38,3 +38,9 @@ variable "pdf_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "render_image_tag" {
+  description = "Tag of the render image in ECR to deploy"
+  type        = string
+  default     = "v1"
+}
