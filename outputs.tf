@@ -17,3 +17,8 @@ output "ecr_repository_url" {
   description = "URL of the render image repository"
   value       = aws_ecr_repository.render.repository_url
 }
+
+output "render_url" {
+  description = "POST endpoint for rendering HTML to PDF"
+  value       = "${aws_apigatewayv2_api.http.api_endpoint}/render"
+}

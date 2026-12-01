@@ -16,6 +16,12 @@ resource "aws_iam_role" "render_lambda" {
 
 data "aws_iam_policy_document" "render_lambda" {
   statement {
+    sid       = "ReadGeneratedFiles"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.pdf_output.arn}/pdfs/*"]
+  }
+
+  statement {
     sid       = "WriteGeneratedFiles"
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.pdf_output.arn}/pdfs/*"]
