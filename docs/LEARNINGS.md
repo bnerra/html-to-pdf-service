@@ -13,3 +13,13 @@ Zip → container image
 ECR + the Windows credential helper fix
 Memory right-sizing (cold vs. warm, GB-seconds)
 The vulnerability triage -->
+
+## HTTP Endpoint and signed download links
+### What I did:
+#### Updated index.mjs to handle HTTP requests and create/return signed urls for generated and stored pdf files in S3. Added an API Gateway as a new resource to route the requests.
+### Why:
+#### This allows external clients to make POST requests to the Lambda with html in the body to generate and store pdf files in S3. In addition, a signed url to download the pdf is returned to the client via the Lambda's credentials for a limited time use (set to 5 minutes). The API Gateway is of type HTTP as only handling HTTP requests is necessary.
+### What surprised me/ what whent wrong:
+#### Nothing in particular was surprising in the overall flow. However, when testing locally, the AWS credentials were expired and thus clicking the returned url to download the pdf returned an Access Denied error page.
+### How I'd explain it in an interview:
+#### I added an API Gateway with a route of /render which only accepts POST requests to the Lambda. The API Gateway type is of HTTP since it is only handling HTTP requests and the full support for REST features is not necessary which also reduces cost of use. After a pdf is generated and stored in S3 then a signed url is passed back to the client to download with a time expiration of 5 minutes. The Lambda policy was updated to include ReadGeneratedFiles as it now needs to read files from S3. And the API Gateway is configured with a permission to allow the Lambda to invoke the API.
