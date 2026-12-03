@@ -1,10 +1,7 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import chromium from "@sparticuz/chromium";
-import puppeteer from "puppeteer-core";
+import { s3, BUCKET_NAME, renderPdfToS3 } from "./render.mjs";
 
-const s3 = new S3Client({});
-const BUCKET_NAME = process.env.BUCKET_NAME;
 const URL_EXPIRES_SECONDS = 300;
 const MAX_HTML_BYTES = 1_000_000;
 
@@ -22,35 +19,6 @@ const parseRequest = (event) => {
   
   return JSON.parse(raw || "{}");
 };
-
-const renderPdfToS3 = async (html, key) => {
-  const browser = await puppeteer.launch({
-    args: chromium.args,
-    executablePath: await chromium.executablePath(),
-    headless: "shell",
-  });
-
-  try {
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "networkidle0"});
-
-    const pdf = await page.pdf({
-      format: "Letter",
-      printBackground: true,
-    });
-
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: BUCKET_NAME,
-        Key: key,
-        Body: pdf,
-        ContentType: "appliction/pdf",
-      })
-    );
-  } finally {
-    await browser.close();
-  }
-}
 
 export const handler = async (event) => {
   let request;

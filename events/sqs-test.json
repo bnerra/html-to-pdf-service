@@ -1,0 +1,9 @@
+{
+  "Records": [
+    {
+      "messageId": "local-1",
+      "body": "{\"jobId\": \"local-test-1\", \"html\": \"<h1>Batch job from the queue</h1>\"}",
+      "attributes": { "ApproximateReceiveCount": "1" }
+    }
+  ]
+}

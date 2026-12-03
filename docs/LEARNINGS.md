@@ -23,3 +23,15 @@ The vulnerability triage -->
 #### Nothing in particular was surprising in the overall flow. However, when testing locally, the AWS credentials were expired and thus clicking the returned url to download the pdf returned an Access Denied error page.
 ### How I'd explain it in an interview:
 #### I added an API Gateway with a route of /render which only accepts POST requests to the Lambda. The API Gateway type is of HTTP since it is only handling HTTP requests and the full support for REST features is not necessary which also reduces cost of use. After a pdf is generated and stored in S3 then a signed url is passed back to the client to download with a time expiration of 5 minutes. The Lambda policy was updated to include ReadGeneratedFiles as it now needs to read files from S3. And the API Gateway is configured with a permission to allow the Lambda to invoke the API.
+
+## The queue (SQS)
+### What I did:
+#### Split the code into shared, API and worker modules.
+### Why:
+#### There is one image and two functions - the API Lambda and worker Lambda run on the same image with a different handler.
+### What surprised me/ what whent wrong:
+#### 
+### How I'd explain it in an interview:
+#### 
+### Other:
+#### The API handler communicates through its return value; the queue worker communicates through success or failure.

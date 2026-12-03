@@ -87,7 +87,7 @@ docker run --rm --name render-local -p 9000:8080 `
 ```powershell
 Invoke-RestMethod -Method Post `
   -Uri "http://localhost:9000/2015-03-31/functions/function/invocations" `
-  -InFile events/test.json -ContentType "application/json"
+  -InFile events/api-test.json -ContentType "application/json"
 ```
 
 ✅ Response contains a `key`. Download and open the PDF:

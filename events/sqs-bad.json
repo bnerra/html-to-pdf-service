@@ -1,0 +1,9 @@
+{
+  "Records": [
+    {
+      "messageId": "local-2",
+      "body": "{\"jobId\": \"local-test-2\"}",
+      "attributes": { "ApproximateReceiveCount": "1" }
+    }
+  ]
+}
