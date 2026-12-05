@@ -22,3 +22,15 @@ output "render_url" {
   description = "POST endpoint for rendering HTML to PDF"
   value       = "${aws_apigatewayv2_api.http.api_endpoint}/render"
 }
+
+output "render_queue_url" {
+  value = aws_sqs_queue.render_jobs.url
+}
+
+output "render_dlq_url" {
+  value = aws_sqs_queue.render_jobs_dlq.url
+}
+
+output "render_dlq_arn" {
+  value = aws_sqs_queue.render_jobs_dlq.arn
+}

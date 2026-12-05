@@ -42,5 +42,21 @@ variable "pdf_retention_days" {
 variable "render_image_tag" {
   description = "Tag of the render image in ECR to deploy"
   type        = string
-  default     = "v3"
+  default     = "v4"
+}
+
+variable "worker_max_concurrency" {
+  description = "Maximum number of worker Lambdas processing the queue at once"
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.worker_max_concurrency >= 2
+    error_message = "SQS event source maximum concurrency must be at least 2."
+  }
+}
+
+variable "alert_email" {
+  description = "Email address that recieves alarm notifications"
+  type        = string
 }
