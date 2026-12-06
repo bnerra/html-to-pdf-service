@@ -26,12 +26,17 @@ The vulnerability triage -->
 
 ## The queue (SQS)
 ### What I did:
-#### Split the code into shared, API and worker modules.
+#### Split the code into shared, API and worker modules. Created the queue setup, deployed the worker and tested by sending a batch.
 ### Why:
-#### There is one image and two functions - the API Lambda and worker Lambda run on the same image with a different handler.
+#### There is one image and two functions - the API Lambda and worker Lambda run on the same image with a different handler. The terraform files were created to be read when applied to actually live/host in AWS.
 ### What surprised me/ what whent wrong:
-#### 
+#### After running a batch exercise, I noticed there weren't any log streams in CloudWatch for the worker lambda and queue jobs.
 ### How I'd explain it in an interview:
-#### 
+#### Although the changes were still able to be applied, the logs were not being created/written as they were not specified in the IAM Policy Document to write own logs.
 ### Other:
 #### The API handler communicates through its return value; the queue worker communicates through success or failure.
+| Concurrency | Jobs | batchSeconds | avgMs |
+|---:|---:|---:|---:|
+| 2 | 10 | 13.6 | 2.02k |
+| 5 | 10 | 8.08 | 3.08k |
+

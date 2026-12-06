@@ -48,7 +48,7 @@ variable "render_image_tag" {
 variable "worker_max_concurrency" {
   description = "Maximum number of worker Lambdas processing the queue at once"
   type        = number
-  default     = 2
+  default     = 5
 
   validation {
     condition     = var.worker_max_concurrency >= 2
