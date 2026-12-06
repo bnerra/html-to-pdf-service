@@ -1,16 +1,25 @@
 # Runbook — html-to-pdf-service
 
-Operational steps for building, testing, releasing, and rolling back the `render` Lambda (container image), and for checking the live HTTP API.
+Operational steps for building, testing, releasing, and rolling back the service's container image,
+checking the live HTTP API, running batch jobs through the queue, and handling failures.
 
-- **Region:** `us-east-2`
-- **AWS profile:** `pdf-sandbox` (IAM Identity Center / SSO)
-- **Function:** `html-to-pdf-service-dev-render`
-- **ECR repo:** `html-to-pdf-service-dev-render`
-- **Output bucket:** `nberra-html-to-pdf-service-dev-pdfs`
-- **HTTP API:** `POST /render` — get the URL with `terraform output -raw render_url` (don't paste it into the repo)
-- **Logs:**
-  - Lambda: `/aws/lambda/html-to-pdf-service-dev-render`
-  - API access logs: `/aws/apigateway/html-to-pdf-service-dev-http`
+**Quick reference**
+
+| Thing | Name / how to get it |
+|---|---|
+| Region | `us-east-2` |
+| AWS profile | `pdf-sandbox` (IAM Identity Center / SSO) |
+| API function | `html-to-pdf-service-dev-render` (handler `index.handler`) |
+| Worker function | `html-to-pdf-service-dev-worker` (handler `worker.handler`, same image) |
+| ECR repo | `html-to-pdf-service-dev-render` |
+| Output bucket | `nberra-html-to-pdf-service-dev-pdfs` (`pdfs/` = API, `pdfs/batch/` = worker) |
+| HTTP API | `POST /render` — `terraform output -raw render_url` (don't paste the URL into the repo) |
+| Job queue | `terraform output -raw render_queue_url` |
+| Dead-letter queue | `terraform output -raw render_dlq_url` / `render_dlq_arn` |
+| DLQ alarm | `html-to-pdf-service-dev-render-dlq-not-empty` (emails via SNS) |
+| Logs — API function | `/aws/lambda/html-to-pdf-service-dev-render` |
+| Logs — worker | `/aws/lambda/html-to-pdf-service-dev-worker` |
+| Logs — API Gateway access | `/aws/apigateway/html-to-pdf-service-dev-http` |
 
 ---
 
@@ -58,17 +67,23 @@ $env:AWS_PROFILE = "pdf-sandbox"
 $repo = terraform output -raw ecr_repository_url
 ```
 
-### 1. Build on the latest base image
+### 1. Build on the latest base image, then check its contents
 
 ```powershell
 docker build --pull --platform linux/amd64 --provenance=false -t html-to-pdf-render:local src/render
+docker run --rm --entrypoint ls html-to-pdf-render:local /var/task
 ```
 
 - `--pull` — fetch the newest AWS base image (OS patches)
 - `--platform linux/amd64` — must match the Lambda's `architectures = ["x86_64"]`
 - `--provenance=false` — Lambda rejects images with build attestations
+- ✅ `ls` lists `index.mjs`, `render.mjs`, and `worker.mjs`. The image is built from whatever is in
+  your working folder, not from Git — a missing file here ships to production.
 
 ### 2. Test locally
+
+> Use a **separate terminal** for local tests. `export-credentials` puts temporary keys into that
+> terminal's environment, and they override your profile until you close it.
 
 **Terminal 1** — start the container (Lambda Runtime Interface Emulator):
 
@@ -96,19 +111,38 @@ Invoke-RestMethod -Method Post `
 aws s3 cp s3://nberra-html-to-pdf-service-dev-pdfs/<key> .
 ```
 
+**Test the worker handler too.** Stop the container (`Ctrl+C`), then restart it with `worker.handler`
+added after the image name (this overrides the image's default `CMD`):
+
+```powershell
+docker run --rm --name render-local -p 9000:8080 `
+  -e BUCKET_NAME=nberra-html-to-pdf-service-dev-pdfs `
+  -e AWS_REGION=us-east-2 `
+  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN `
+  html-to-pdf-render:local worker.handler
+```
+
+In Terminal 2, invoke with `events/sqs-test.json` (✅ `job_completed` in Terminal 1) and
+`events/sqs-bad.json` (✅ `job_failed` and an error response). A successful worker returns `null` —
+that's expected; the worker communicates through success or failure, not a return value.
+
 Stop the container with `Ctrl+C` in Terminal 1.
 
 > Note: locally the container runs with **your** SSO credentials, not the Lambda's IAM role.
 > A local pass does not prove IAM is correct — step 6 does.
 
-### 3. Tag and push
+### 3. Tag, push, and confirm the tag exists
 
 Use the **next unused version** (tags are immutable — a pushed tag can never be overwritten).
 
 ```powershell
 docker tag html-to-pdf-render:local "${repo}:vN"
 docker push "${repo}:vN"
+aws ecr describe-images --repository-name html-to-pdf-service-dev-render --query "imageDetails[].imageTags"
 ```
+
+✅ `vN` is in the list. Read the push output to the end — if the push didn't finish, `terraform apply`
+will fail because Lambda can't find the image. **Don't** work around that by pointing at an older tag.
 
 ### 4. Review the ECR scan
 
@@ -122,9 +156,11 @@ ECR scans on push. Console: **ECR → repository → `vN` → Vulnerabilities**.
 In `variables.tf`, set `render_image_tag` default to `"vN"`, then:
 
 ```powershell
-terraform plan     # expect: in-place update of image_uri only
+terraform plan     # expect: 2 in-place updates — image_uri on both the render and worker functions
 terraform apply
 ```
+
+Both functions share the image, so both move to the new tag together.
 
 ### 6. Verify in AWS
 
@@ -140,7 +176,14 @@ aws logs tail /aws/lambda/html-to-pdf-service-dev-render
 
 ✅ No `FunctionError` in the CLI output, and `response.json` shows `"statusCode":200`.
 
-Then run the live API check in [Test the live API](#test-the-live-api).
+Then run the live API check in [Test the live API](#test-the-live-api), and send a small batch
+through the queue ([Batch jobs](#batch-jobs-queue)) to check the worker:
+
+```powershell
+$queue = terraform output -raw render_queue_url
+node scripts/send-jobs.mjs $queue 3
+aws logs tail /aws/lambda/html-to-pdf-service-dev-worker --follow   # ✅ 3 × job_completed
+```
 
 ### 7. Commit
 
@@ -203,6 +246,110 @@ A request that shows in the API logs but not the Lambda logs was stopped by API 
 
 ---
 
+## Batch jobs (queue)
+
+**How it works:** messages go into the job queue → the event source mapping invokes the worker
+(batch size 1, at most `worker_max_concurrency` at once) → the worker renders to
+`pdfs/batch/<jobId>.pdf`. A failed message becomes visible again after the visibility timeout
+(120 s) and is retried. After **3** failed attempts it moves to the dead-letter queue, and the DLQ
+alarm emails you.
+
+**Setup (each terminal session):**
+
+```powershell
+$env:AWS_PROFILE = "pdf-sandbox"
+$queue  = terraform output -raw render_queue_url
+$dlq    = terraform output -raw render_dlq_url
+$dlqArn = terraform output -raw render_dlq_arn
+```
+
+**Send a batch:**
+
+```powershell
+node scripts/send-jobs.mjs $queue 10          # 10 good jobs
+node scripts/send-jobs.mjs $queue 1 bad       # 1 poison message (no html) — for testing failures
+```
+
+The script prints a **batch ID**; every `jobId` in that batch starts with it.
+
+**Watch progress:**
+
+```powershell
+aws logs tail /aws/lambda/html-to-pdf-service-dev-worker --follow    # job_started / job_completed / job_failed
+aws sqs get-queue-attributes --queue-url $queue `
+  --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible
+aws s3 ls s3://nberra-html-to-pdf-service-dev-pdfs/pdfs/batch/
+```
+
+- `ApproximateNumberOfMessages` = waiting; `...NotVisible` = being processed (or waiting to retry)
+- Both 0 and no new PDFs → check the DLQ
+
+**Measure a batch** (CloudWatch → Logs Insights → worker log group; replace the batch ID):
+
+```
+filter @message like /<batchId>/
+| filter @message like /job_started|job_completed/
+| parse @message /"durationMs":(?<durationMs>\d+)/
+| stats count(durationMs) as jobs,
+        avg(durationMs) as avgMs,
+        (max(@timestamp) - min(@timestamp)) / 1000 as batchSeconds
+```
+
+### When the DLQ alarm fires
+
+1. **Check the DLQ count:**
+   ```powershell
+   aws sqs get-queue-attributes --queue-url $dlq --attribute-names ApproximateNumberOfMessages
+   ```
+2. **Find the cause.** Look for `job_failed` in the worker logs. If there are no logs, invoke the
+   worker directly — the error comes back in the response even when logging is broken:
+   ```powershell
+   aws lambda invoke --function-name html-to-pdf-service-dev-worker `
+     --payload fileb://events/sqs-test.json response.json
+   Get-Content response.json
+   ```
+3. **Fix the cause first** (code, image, or permissions), and deploy the fix.
+4. **Redrive** the DLQ back to the job queue — only after the fix, or the messages just fail again:
+   ```powershell
+   aws sqs start-message-move-task --source-arn $dlqArn
+   aws sqs list-message-move-tasks --source-arn $dlqArn     # Status: COMPLETED
+   ```
+5. **Or discard** messages that can never succeed (e.g. invalid input):
+   ```powershell
+   aws sqs purge-queue --queue-url $dlq
+   ```
+6. ✅ Within about 5–10 minutes of the DLQ emptying, the alarm returns to **OK** and sends an OK email.
+
+---
+
+## Common tasks
+
+Every change goes through the code: **edit → `terraform plan` → review → `terraform apply` → verify → commit**.
+
+| Task | What to change | Expected plan |
+|---|---|---|
+| Release new code | Follow [Release a new image version](#release-a-new-image-version) | 2 to change (both functions' `image_uri`) |
+| Roll back the code | `render_image_tag` default in `variables.tf` → last good tag | 2 to change |
+| Change worker concurrency | `worker_max_concurrency` default in `variables.tf` (minimum 2) | 1 to change (event source mapping) |
+| Change Lambda memory | `memory_size` in `lambda.tf` (the worker follows it automatically) | 2 to change |
+| Change API throttling | `throttling_*` in `apigateway.tf` | 1 to change (stage) |
+| Change PDF retention | `pdf_retention_days` default in `variables.tf` | 1 to change (lifecycle config) |
+| Change the alert email | `alert_email` in `terraform.tfvars` (not committed), then confirm the new subscription email | Subscription replaced |
+| Add an environment variable | `environment.variables` block of the function(s) | 1–2 to change |
+
+> Put lasting values in `variables.tf` defaults, not `terraform.tfvars`. `terraform.tfvars` is
+> gitignored, so values there exist only on your machine — CI would silently use the defaults instead.
+> Keep `terraform.tfvars` for things that shouldn't be committed, like the alert email.
+
+**End-of-session check:**
+
+```powershell
+terraform plan     # ✅ "No changes" — AWS matches the code
+git status         # ✅ clean, or only intended changes
+```
+
+---
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -221,6 +368,13 @@ A request that shows in the API logs but not the Lambda logs was stopped by API 
 | API returns `500` `Failed to generate PDF` | Render or upload failed inside the Lambda | `aws logs tail` the Lambda logs and look for `render_failed` |
 | API returns `503` / `504` | Lambda took longer than API Gateway's 30-second limit (often a cold start on a new image) | Retry; check the Lambda `REPORT` duration |
 | API returns `429` | Throttling limit hit (2 req/s, burst 5) | Slow down; limits are in `apigateway.tf` |
+| `Credentials were refreshed, but the refreshed credentials are still expired` | Leftover `AWS_*` environment variables from `export-credentials` override your profile | `Remove-Item Env:AWS_ACCESS_KEY_ID, Env:AWS_SECRET_ACCESS_KEY, Env:AWS_SESSION_TOKEN, Env:AWS_CREDENTIAL_EXPIRATION -ErrorAction SilentlyContinue`, or open a new terminal |
+| `terraform apply` fails because the image can't be found | The tag was never pushed to ECR | Push the image and confirm with `aws ecr describe-images` — don't switch to an older tag |
+| Worker: `Runtime.ImportModuleError: Cannot find module 'worker'` | `worker.mjs` isn't in the deployed image (file missing at build time, or wrong tag deployed) | Check `ls /var/task` on the image and which tag is deployed; rebuild, push the next tag, deploy |
+| Worker succeeds (PDFs appear) but its log group has no streams | Role is missing `logs:CreateLogStream` / `logs:PutLogEvents` on its log group — Lambda drops logs silently | Check the `WriteOwnLogs` statement in `worker.tf` |
+| Jobs sent but nothing happens | Event source mapping not enabled | `aws lambda list-event-source-mappings --function-name html-to-pdf-service-dev-worker` → `State` should be `Enabled` |
+| Messages end up back in the DLQ after redrive | The cause wasn't fixed, or the messages are invalid | Fix first, then redrive; purge messages that can never succeed |
+| `aws logs tail --follow` shows nothing | It only prints new lines as they arrive | Wait 1–2 minutes (cold start); check the queue counts in another terminal |
 
 ---
 
@@ -231,3 +385,5 @@ A request that shows in the API logs but not the Lambda logs was stopped by API 
 | 2026-11 | ECR scan: 4 HIGH = 2 CVEs (CVE-2026-95520, CVE-2026-95521) in `rpm` / `rpm-libs` from the Amazon Linux 2023 base image. RPM is not used at runtime. The `--pull` rebuild (v2) produced the **same image digest as v1** (AWS hadn't published a newer base), so nothing changed. | Deferred — revisit (ALAS shows a fix for CVE-2026-95520; option: `dnf upgrade -y rpm rpm-libs` in Dockerfile) |
 | 2026-11 | HTTP API is public and unauthenticated. Current mitigations: throttling (2 req/s, burst 5), 1 MB input limit, 5-minute signed links, private bucket, budget alert. | Open — add auth (IAM or JWT authorizer) and block Chromium's outbound network requests |
 | — | Chromium (`@sparticuz/chromium`) is a compressed binary that scanners largely can't inspect | Keep `@sparticuz/chromium` (and matching `puppeteer-core`) updated |
+| 2026-12 | Job queue visibility timeout is 120 s (2× the worker timeout). AWS suggests about 6×; the shorter value makes retries visible quickly while testing. | Accepted for the sandbox — raise to ~360 s for production use |
+| 2026-12 | Poison messages (invalid jobs) are retried 3 times before reaching the DLQ, even though they can never succeed | Accepted — could send invalid messages straight to the DLQ in the future |
