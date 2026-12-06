@@ -19,6 +19,12 @@ data "aws_iam_policy_document" "worker_lambda" {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.pdf_output.arn}/pdfs/batch/*"]
   }
+
+  statement {
+    sid       = "WriteOwnLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.worker_lambda.arn}:*"]
+  }
 }
 
 resource "aws_iam_role_policy" "worker_lambda" {
