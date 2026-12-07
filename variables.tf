@@ -4,12 +4,6 @@ variable "aws_region" {
   default     = "us-east-2"
 }
 
-variable "aws_profile" {
-  description = "AWS CLI profile to use for credentials"
-  type        = string
-  default     = "pdf-sandbox"
-}
-
 variable "owner" {
   description = "Short owner prefix; keeps globally-uniqe names unique"
   type        = string

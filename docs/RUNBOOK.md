@@ -322,6 +322,68 @@ filter @message like /<batchId>/
 
 ---
 
+## State
+
+- Main state is stored in S3: bucket `nberra-html-to-pdf-service-tfstate`, key `dev/terraform.tfstate`.
+  The bucket is versioned, encrypted, and locked during operations (`use_lockfile`).
+- There is a separate bootstrap config (`bootstrap/`) that creates the state bucket and stores its own
+  state locally (gitignored). It's kept separate because a config can't create the bucket its own state
+  lives in. The bucket has `prevent_destroy`, so Terraform refuses to delete it.
+- The config names no AWS profile, so `$env:AWS_PROFILE = "pdf-sandbox"` is **required** before any
+  Terraform command (locally) — CI uses its own credentials.
+
+### Rollback state to a previous version
+
+> **State rollback ≠ infrastructure rollback.** Restoring old state changes what Terraform *thinks*
+> exists, not what's in AWS. Only use this when the state file itself is damaged (a crashed apply, a bad
+> manual edit, an accidental `terraform state rm`). To roll back *code*, see [Rollback](#rollback).
+
+0. **Stop.** Make sure no one (you or CI) is running Terraform.
+
+1. **List the versions:**
+
+   ```powershell
+   aws s3api list-object-versions `
+     --bucket nberra-html-to-pdf-service-tfstate `
+     --prefix dev/terraform.tfstate `
+     --query "Versions[].{Id:VersionId,Modified:LastModified,Latest:IsLatest}" `
+     --output table
+   ```
+
+2. **Download the version you want, to inspect it:**
+
+   ```powershell
+   aws s3api get-object `
+     --bucket nberra-html-to-pdf-service-tfstate `
+     --key dev/terraform.tfstate `
+     --version-id <VersionId> `
+     old.tfstate
+   ```
+
+   Open it and check the `serial` number (it goes up with every change) and the `resources` list.
+
+3. **Make that version the current one:**
+
+   ```powershell
+   aws s3api copy-object `
+     --bucket nberra-html-to-pdf-service-tfstate `
+     --copy-source "nberra-html-to-pdf-service-tfstate/dev/terraform.tfstate?versionId=<VersionId>" `
+     --key dev/terraform.tfstate
+   ```
+
+   This copies the old version on top as a new latest version. Nothing gets deleted, so if you picked
+   the wrong one, you can repeat this with a different version ID.
+
+4. **Run `terraform plan` and read it carefully before any `apply`.**
+   - Resources created *after* the restored version are unknown to Terraform, so the plan will try to
+     create them again. Bring them back under management with `terraform import` instead of applying.
+   - Only apply once the plan makes sense.
+
+5. **Clean up:** delete `old.tfstate`. State files can contain sensitive values (`*.tfstate` is
+   gitignored, but don't leave copies lying around).
+
+---
+
 ## Common tasks
 
 Every change goes through the code: **edit → `terraform plan` → review → `terraform apply` → verify → commit**.
@@ -375,6 +437,7 @@ git status         # ✅ clean, or only intended changes
 | Jobs sent but nothing happens | Event source mapping not enabled | `aws lambda list-event-source-mappings --function-name html-to-pdf-service-dev-worker` → `State` should be `Enabled` |
 | Messages end up back in the DLQ after redrive | The cause wasn't fixed, or the messages are invalid | Fix first, then redrive; purge messages that can never succeed |
 | `aws logs tail --follow` shows nothing | It only prints new lines as they arrive | Wait 1–2 minutes (cold start); check the queue counts in another terminal |
+| `Error acquiring the state lock` | Another Terraform operation is running (you, another terminal, or CI) | Wait for it to finish. Only use `terraform force-unlock <LOCK_ID>` if you're sure nothing is running (e.g. a crashed run left the lock behind) |
 
 ---
 

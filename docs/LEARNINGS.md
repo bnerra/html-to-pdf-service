@@ -344,3 +344,18 @@ logs — it drops them silently.
 "The worker was processing jobs but writing no logs, because its role lacked log permissions — Lambda
 drops logs silently in that case. I added a scoped logging statement, and now I check for logs on
 every new function."
+
+---
+
+## 13. Remote state (Day 7)
+
+**What I did:**
+Created a bootstrap config for an S3 bucket dedicated to state with versioning, encryption and locking for operations. Migrated current state into the S3 bucket and removed any local references or copies.
+
+**Why:**
+This allows state to be stored in an encrypted location that creates versions and allows rollbacks if any issues occur and locking for and possible concurrent operations.
+
+**What surprised me / what went wrong:**
+Runing `terraform apply` without any changes will show no changes and exit the command. When trying to test the locking I needed to specify a variable apply change and run `terraform plan` in a second terminal for the testing.
+
+**Interview version:**
