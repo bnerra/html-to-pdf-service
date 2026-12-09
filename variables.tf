@@ -34,9 +34,8 @@ variable "pdf_retention_days" {
 }
 
 variable "render_image_tag" {
-  description = "Tag of the render image in ECR to deploy"
+  description = "Image tag to deploy; set by CI to the Git commit SHA"
   type        = string
-  default     = "v5"
 }
 
 variable "worker_max_concurrency" {
