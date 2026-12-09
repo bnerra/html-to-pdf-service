@@ -347,15 +347,64 @@ every new function."
 
 ---
 
-## 13. Remote state (Day 7)
+## 13. Remote state (Day 7A)
 
 **What I did:**
-Created a bootstrap config for an S3 bucket dedicated to state with versioning, encryption and locking for operations. Migrated current state into the S3 bucket and removed any local references or copies.
+Moved Terraform state from my laptop to an S3 bucket with versioning, encryption, and native state
+locking (`use_lockfile`). The state bucket is created by a separate `bootstrap/` config with
+`prevent_destroy`, and the main config was migrated with `terraform init -migrate-state`.
 
 **Why:**
-This allows state to be stored in an encrypted location that creates versions and allows rollbacks if any issues occur and locking for and possible concurrent operations.
+CI can't read a file on my laptop. Locking prevents two applies (me and CI) from corrupting state at
+the same time, and versioning lets me recover a damaged state file.
 
 **What surprised me / what went wrong:**
-Runing `terraform apply` without any changes will show no changes and exit the command. When trying to test the locking I needed to specify a variable apply change and run `terraform plan` in a second terminal for the testing.
+- Chicken-and-egg: a config can't create the bucket its own state lives in, so the bootstrap config
+  keeps its own small state locally.
+- I removed the hardcoded AWS profile from the config so the same code works locally
+  (`AWS_PROFILE`) and in CI (OIDC credentials).
+- `apply` with no changes exits immediately, so to test locking I used a `-var` change and left the
+  apply waiting at the prompt — a second `plan` then failed with "Error acquiring the state lock."
+- Restoring an old state version changes what Terraform *thinks* exists, not what's in AWS.
 
 **Interview version:**
+"I moved state to a versioned, encrypted S3 backend with native locking, created by a separate
+bootstrap config, so my laptop and CI share one state safely — and I tested the lock by running two
+operations at once."
+
+---
+
+## 14. GitHub Actions → AWS with OIDC (Day 7B)
+
+**What I did:**
+Set up GitHub OIDC so Actions gets short-lived AWS credentials with no stored keys. Created an OIDC
+provider and two roles in `bootstrap/`: a read-only **plan** role that only pull requests can assume,
+and a **deploy** role that only the `main` branch can assume.
+
+**Why:**
+Long-lived access keys in CI secrets are a common way accounts get compromised. Unreviewed PR code
+shouldn't get write access, so only merged code on `main` can change AWS.
+
+**What surprised me / what went wrong:**
+Getting the first run working took several fixes, and each one taught me a different layer:
+- `runs-on: unbuntu-latest` → the job waited forever for a runner that doesn't exist.
+- `aws-region: use-east-2` → the AWS step couldn't connect.
+- OIDC provider audience `sts.amazon.com` instead of `sts.amazonaws.com` → "the web identity token
+  could not be validated." The token failed at the provider before the trust policy was even checked.
+- Then "Not authorized to perform sts:AssumeRoleWithWebIdentity": the trust policy expected
+  `repo:bnerra/html-to-pdf-service:...`, but the token's `sub` was
+  `repo:bnerra@28910703/html-to-pdf-service@1471275610:...`. GitHub recently switched new repos to an
+  **immutable** subject format with numeric owner and repo IDs, so a recycled repo name can't inherit
+  my AWS access. I found it by adding a workflow step that decodes and prints the token's claims, then
+  comparing them with the trust policy.
+- The `sub` condition is the most security-critical line: without it (or with a loose wildcard), any
+  GitHub repo could assume the role.
+- Running the test on another branch was rejected — proof the `main`-only boundary holds.
+
+**Interview version:**
+"CI authenticates to AWS with OIDC — no stored keys. PRs get a read-only role; only `main` can deploy.
+When the role assumption failed, I decoded the token's claims and found GitHub had moved to immutable
+subject claims with numeric IDs, so I updated the trust policy to match — and verified other branches
+are rejected."
+
+---

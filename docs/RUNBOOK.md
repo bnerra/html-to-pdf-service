@@ -384,6 +384,41 @@ filter @message like /<batchId>/
 
 ---
 
+## CI access (GitHub OIDC)
+
+GitHub Actions logs in to AWS with OIDC — no AWS keys are stored in GitHub. Each job gets a signed
+token from GitHub; AWS checks it against the OIDC provider and the role's trust policy, then STS
+returns temporary credentials (~1 hour).
+
+Defined in `bootstrap/github-oidc.tf` (not the main config — the pipeline shouldn't manage its own
+permissions).
+
+| Role | Assumable by | Permissions | Used for |
+|---|---|---|---|
+| `html-to-pdf-service-github-plan` | Pull requests in this repo | `ReadOnlyAccess` + state file read and lock | `terraform plan` on PRs |
+| `html-to-pdf-service-github-deploy` | The `main` branch of this repo only | `PowerUserAccess` + IAM on `html-to-pdf-service-*` roles | Push images, `terraform apply` |
+
+**GitHub settings** (Settings → Secrets and variables → Actions):
+
+- Variables: `AWS_PLAN_ROLE_ARN`, `AWS_DEPLOY_ROLE_ARN` (role ARNs aren't secret)
+- Secrets: `ALERT_EMAIL`
+
+**Subject claim format.** This repo was created after July 15, 2026, so GitHub uses the
+**immutable** subject format, which includes numeric IDs:
+
+```
+repo:bnerra@28910703/html-to-pdf-service@1471275610:ref:refs/heads/main   ← main branch
+repo:bnerra@28910703/html-to-pdf-service@1471275610:pull_request          ← pull requests
+```
+
+Most tutorials show the older format (`repo:owner/repo:...`), which won't match.
+
+**Check access:** Actions → **OIDC test** → Run workflow (on `main`). The "Show OIDC token claims"
+step prints the token's `sub`, `aud`, `ref`, and `event_name`; "Who am I?" should print the
+`html-to-pdf-service-github-deploy` assumed-role ARN. Running it on any other branch should fail.
+
+---
+
 ## Common tasks
 
 Every change goes through the code: **edit → `terraform plan` → review → `terraform apply` → verify → commit**.
@@ -438,6 +473,11 @@ git status         # ✅ clean, or only intended changes
 | Messages end up back in the DLQ after redrive | The cause wasn't fixed, or the messages are invalid | Fix first, then redrive; purge messages that can never succeed |
 | `aws logs tail --follow` shows nothing | It only prints new lines as they arrive | Wait 1–2 minutes (cold start); check the queue counts in another terminal |
 | `Error acquiring the state lock` | Another Terraform operation is running (you, another terminal, or CI) | Wait for it to finish. Only use `terraform force-unlock <LOCK_ID>` if you're sure nothing is running (e.g. a crashed run left the lock behind) |
+| Actions job stuck on "Waiting for a runner" | `runs-on` label doesn't exist (e.g. a typo) | Use `ubuntu-latest` |
+| AWS step fails to connect | Invalid `aws-region` | Use `us-east-2` |
+| `The web identity token provided could not be validated` | The OIDC provider's `client_id_list` doesn't include the token's audience | `client_id_list` must be `["sts.amazonaws.com"]` in `bootstrap/github-oidc.tf` |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The token's `sub` doesn't match the role's trust policy (wrong branch or event, wrong role ARN variable, or old `sub` format) | Run the OIDC test workflow, compare the printed `sub` to the trust policy, and check which role ARN the variable holds |
+| `Could not load credentials` in Actions | Workflow is missing `permissions: id-token: write` | Add it at the workflow or job level |
 
 ---
 
@@ -450,3 +490,4 @@ git status         # ✅ clean, or only intended changes
 | — | Chromium (`@sparticuz/chromium`) is a compressed binary that scanners largely can't inspect | Keep `@sparticuz/chromium` (and matching `puppeteer-core`) updated |
 | 2026-12 | Job queue visibility timeout is 120 s (2× the worker timeout). AWS suggests about 6×; the shorter value makes retries visible quickly while testing. | Accepted for the sandbox — raise to ~360 s for production use |
 | 2026-12 | Poison messages (invalid jobs) are retried 3 times before reaching the DLQ, even though they can never succeed | Accepted — could send invalid messages straight to the DLQ in the future |
+| 2026-12 | The deploy role can create and modify any role named `html-to-pdf-service-*`, so it could create a role with broader permissions and attach it to a Lambda (privilege escalation). | Open — add a permissions boundary that caps what created roles can do |
