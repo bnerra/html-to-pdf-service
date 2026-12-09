@@ -4,6 +4,7 @@ import { s3, BUCKET_NAME, renderPdfToS3 } from "./render.mjs";
 
 const URL_EXPIRES_SECONDS = 300;
 const MAX_HTML_BYTES = 1_000_000;
+const APP_VERSION = process.env.APP_VERSION ?? "local";
 
 const response = (statusCode, body) => ({
   statusCode,
@@ -52,6 +53,6 @@ export const handler = async (event) => {
     { expiresIn: URL_EXPIRES_SECONDS }
   );
 
-  console.log(JSON.stringify({ message: "pdf_created", key }));
-  return response(200, { key, url, expiresIn: URL_EXPIRES_SECONDS });
+  console.log(JSON.stringify({ message: "pdf_created", key, version: APP_VERSION }));
+  return response(200, { key, url, expiresIn: URL_EXPIRES_SECONDS, version: APP_VERSION });
 };

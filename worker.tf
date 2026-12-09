@@ -54,6 +54,7 @@ resource "aws_lambda_function" "worker" {
   environment {
     variables = {
       BUCKET_NAME = aws_s3_bucket.pdf_output.bucket
+      APP_VERSION = var.render_image_tag
     }
   }
 

@@ -1,5 +1,7 @@
 import { renderPdfToS3 } from './render.mjs';
 
+const APP_VERSION = process.env.APP_VERSION ?? "local";
+
 export const handler = async (event) => {
   for (const record of event.Records) {
     const attempt = record.attributes?.ApproximateReceiveCount;
@@ -19,7 +21,7 @@ export const handler = async (event) => {
       const startedAt = Date.now();
       await renderPdfToS3(job.html, key);
 
-      console.log(JSON.stringify({ message: "job_completed", jobId, key, durationMs: Date.now() - startedAt }));
+      console.log(JSON.stringify({ message: "job_completed", jobId, key, durationMs: Date.now() - startedAt, version: APP_VERSION }));
     } catch (err) {
       console.error(
         JSON.stringify({

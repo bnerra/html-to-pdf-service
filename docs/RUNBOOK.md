@@ -212,6 +212,7 @@ The previous image is still in ECR — the lifecycle policy keeps the **3 most r
 ## Test the live API
 
 ```powershell
+$env:AWS_PROFILE = "pdf-sandbox"
 $api  = terraform output -raw render_url
 $body = Get-Content events/test.json -Raw
 
@@ -485,6 +486,7 @@ git status         # ✅ clean, or only intended changes
 | `terraform fmt -check` *fails in CI* | There are .tf files not properly formatted | run `terraform fmt -recursive` locally and commit |
 | "*No value for required variable render_image_tag*" | `render_image_tag` is missing | set `TF_VAR_render_image_tag` |
 | "*Check image contents*" *fails* | a handler file is missing from `src/render` | verify all handler files `index.mjs render.mjs worker.mjs` exist |
+| *"no EC2 IMDS role found"* | `AWS_PROFILE` *isn't set in the terminal* | `$env:AWS_PROFILE = "pdf-sandbox"` |
 
 ---
 
