@@ -408,3 +408,43 @@ subject claims with numeric IDs, so I updated the trust policy to match — and 
 are rejected."
 
 ---
+
+## 15. CI/CD with GitHub Actions (Day 7C)
+
+**What I did:**
+Built two workflows. **PR checks** (read-only plan role) runs `terraform fmt -check`, builds the image,
+checks the handler files are inside it, then `init`, `validate`, and `plan`, posting the plan to the
+run summary. **Deploy** (main-only deploy role) runs on merge: build → check contents → push the image
+tagged with the **commit SHA** → `plan` → apply the saved plan → smoke-test the live API. A GitHub
+ruleset blocks merging to `main` unless the checks pass.
+
+**Why:**
+Every change gets reviewed with a real plan before it can reach AWS, and deploys are repeatable and
+tied to a specific commit — no more manual version numbers or builds from my laptop's working folder.
+
+**What surprised me / what went wrong:**
+- The ruleset existed but wasn't enforcing — its status wasn't **Active**. The merge button was grey
+  (warning) instead of blocked. Guardrails need verifying, not just creating.
+- `render_image_tag` lost its default; CI sets it with `TF_VAR_render_image_tag` = the commit SHA.
+  Locally I set the same variable to `git rev-parse origin/main` so my plan matches what's deployed.
+- With no profile in the Terraform config, forgetting `$env:AWS_PROFILE` produced
+  "no EC2 IMDS role found" — Terraform fell through the whole credential chain to EC2 instance metadata.
+- The repo is public, so I marked `render_url` as a **sensitive** output and used `::add-mask::` in the
+  smoke test to keep the API URL out of the logs.
+- Image tags are immutable, so the push step checks whether the tag exists first — re-running a deploy
+  doesn't fail (idempotent).
+- `concurrency` queues a second deploy behind the first instead of cancelling it mid-apply.
+- The "check image contents" step would have caught my Day 6 incident (missing `worker.mjs`) — I
+  proved it by opening a PR with the file renamed and watching it fail.
+- I added an `APP_VERSION` environment variable (the commit SHA) that the API returns, so I can confirm
+  exactly what's deployed. Rollback is `git revert` → PR → merge — just another deploy.
+- No GitHub "environment" approval gate yet: jobs using an environment get a different OIDC `sub`
+  (`...:environment:<name>`), so the deploy role's trust policy would need updating.
+
+**Interview version:**
+"Every change goes through a PR where CI formats, builds, checks the image, and shows a Terraform plan
+using a read-only role; merging to main builds an image tagged with the commit SHA, applies the saved
+plan with a main-only role, and smoke-tests the API. The API reports its commit, so I can verify
+what's deployed, and rollback is a git revert."
+
+---

@@ -20,6 +20,10 @@ What changed and when. **Image** entries are container image releases in ECR (`r
 
 ## Infrastructure
 
+### Day 7 - CI/CD (2026-12-06 to 2026-12-09)
+- (remote state + bootstrap, GitHub OIDC roles, PR and deploy workflows, APP_VERSION, ECR keeps 5 images).
+- Note that image tags are now commit SHAs, so after this the Git history doubles as the release history.
+
 ### Day 6 — Queue and worker (2026-12-01 to 2026-12-05)
 - Added the SQS job queue (visibility timeout 120 s, SSE) and a dead-letter queue (14-day retention, `maxReceiveCount` 3).
 - Added the worker Lambda (same image, `worker.handler`) with its own least-privilege role and log group.

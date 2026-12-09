@@ -56,7 +56,31 @@ The helper reads credentials from `AWS_PROFILE` (set in step 0).
 
 ---
 
-## Release a new image version
+## Making changes
+
+All changes go through a pull request — `main` is protected by a ruleset (checks must pass).
+
+1. `git checkout main; git pull; git checkout -b <branch>`
+2. Make the change, run `terraform fmt -recursive`, commit, `git push -u origin <branch>`
+3. Open a PR → **PR checks** runs → read the plan in the run's **Summary**
+4. Merge → **Deploy** runs on `main` (build → push image `:<commit sha>` → plan → apply → smoke test)
+5. Verify (below), then `git checkout main; git pull; git branch -d <branch>`
+
+Local `terraform apply` is no longer the normal path — CI owns deploys. Use local `plan` to inspect
+(expect "No changes"). `bootstrap/` is the exception: it's still applied locally.
+
+---
+
+## Check what's deployed
+
+```powershell
+$api    = terraform output -raw render_url
+$result = Invoke-RestMethod -Method Post -Uri $api -Body (Get-Content events/test.json -Raw) -ContentType "application/json"
+$result.version              # should equal:
+git rev-parse origin/main
+```
+
+## Manual release *(emergency / debugging only)*
 
 ### 0. Prep (every new terminal session)
 
@@ -64,7 +88,7 @@ The helper reads credentials from `AWS_PROFILE` (set in step 0).
 cd ~\Documents\repos\html-to-pdf-service
 aws sso login --profile pdf-sandbox
 $env:AWS_PROFILE = "pdf-sandbox"
-$env:TF_VAR_render_image_tag = "<tag currently deployed>"
+$env:TF_VAR_render_image_tag = git rev-parse origin/main
 $repo = terraform output -raw ecr_repository_url
 ```
 
@@ -200,12 +224,11 @@ git commit -m "release: render image vN (<what changed>)"
 
 ## Rollback
 
-1. Set `render_image_tag` back to the last known-good version (e.g. `"v1"`).
-2. `terraform plan` → `terraform apply`
-3. Verify (step 6), then commit.
+1. `git checkout -b revert-<something>` → `git revert <bad-commit-sha> --no-edit`
+2. Push, open a PR, merge → Deploy ships the reverted code as a new commit
+3. Verify `version` matches the new `main` commit
 
-The previous image is still in ECR — the lifecycle policy keeps the **3 most recent** images
-(counted by image digest, not by tag).
+Rollback is a normal deploy of earlier code, with a full record in Git.
 
 ---
 
@@ -421,9 +444,6 @@ step prints the token's `sub`, `aud`, `ref`, and `event_name`; "Who am I?" shoul
 
 ---
 
-## Making changes
-**branch → PR → checks → merge**
-
 ## Common tasks
 
 Every change goes through the code: **edit → `terraform plan` → review → `terraform apply` → verify → commit**.
@@ -486,7 +506,13 @@ git status         # ✅ clean, or only intended changes
 | `terraform fmt -check` *fails in CI* | There are .tf files not properly formatted | run `terraform fmt -recursive` locally and commit |
 | "*No value for required variable render_image_tag*" | `render_image_tag` is missing | set `TF_VAR_render_image_tag` |
 | "*Check image contents*" *fails* | a handler file is missing from `src/render` | verify all handler files `index.mjs render.mjs worker.mjs` exist |
-| *"no EC2 IMDS role found"* | `AWS_PROFILE` *isn't set in the terminal* | `$env:AWS_PROFILE = "pdf-sandbox"` |
+| `failed to refresh cached credentials, no EC2 IMDS role found` | `AWS_PROFILE` isn't set in this terminal | `$env:AWS_PROFILE = "pdf-sandbox"` (or add it to `$PROFILE`) |
+| `No value for required variable render_image_tag` | The tag variable isn't set locally | `$env:TF_VAR_render_image_tag = git rev-parse origin/main` |
+| PR check fails at `terraform fmt -check` | Files aren't formatted | `terraform fmt -recursive`, commit, push |
+| PR check fails at "Check image contents" | A handler file is missing from `src/render` | Restore the file |
+| PR with failing checks can still be merged | Ruleset isn't enforcing (status `Evaluate`/`Disabled`, no target branch, or check not added) | Ruleset: status **Active**, target `main`, required check `checks` |
+| Deploy run shows "waiting" | `concurrency` is queuing it behind another deploy | Expected — it starts when the first finishes |
+| Deploy fails at "Smoke test the API" | The new code is broken (the apply already happened) | Check Lambda logs; fix forward or `git revert` |
 
 ---
 
@@ -500,3 +526,5 @@ git status         # ✅ clean, or only intended changes
 | 2026-12 | Job queue visibility timeout is 120 s (2× the worker timeout). AWS suggests about 6×; the shorter value makes retries visible quickly while testing. | Accepted for the sandbox — raise to ~360 s for production use |
 | 2026-12 | Poison messages (invalid jobs) are retried 3 times before reaching the DLQ, even though they can never succeed | Accepted — could send invalid messages straight to the DLQ in the future |
 | 2026-12 | The deploy role can create and modify any role named `html-to-pdf-service-*`, so it could create a role with broader permissions and attach it to a Lambda (privilege escalation). | Open — add a permissions boundary that caps what created roles can do |
+| 2026-12 | Repo is public: PR/deploy plan summaries show resource names and the account ID (API URL is masked/sensitive). | Accepted for a portfolio repo |
+| 2026-12 | No manual approval before deploy. GitHub Environments could add one, but change the OIDC `sub` to `...:environment:<name>`. | Future work — update the deploy role's trust policy if added |
