@@ -1,0 +1,21 @@
+name: OIDC test
+
+on:
+  workflow_dispatch
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  whoami:
+    runs-on: unbuntu-latest
+    steps:
+      - name: Assume the deploy role
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: use-east-2
+
+      - name: Who am I?
+        run: aws sts get-caller-identity
