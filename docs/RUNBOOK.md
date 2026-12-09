@@ -64,6 +64,7 @@ The helper reads credentials from `AWS_PROFILE` (set in step 0).
 cd ~\Documents\repos\html-to-pdf-service
 aws sso login --profile pdf-sandbox
 $env:AWS_PROFILE = "pdf-sandbox"
+$env:TF_VAR_render_image_tag = "<tag currently deployed>"
 $repo = terraform output -raw ecr_repository_url
 ```
 
@@ -419,6 +420,9 @@ step prints the token's `sub`, `aud`, `ref`, and `event_name`; "Who am I?" shoul
 
 ---
 
+## Making changes
+**branch → PR → checks → merge**
+
 ## Common tasks
 
 Every change goes through the code: **edit → `terraform plan` → review → `terraform apply` → verify → commit**.
@@ -478,6 +482,9 @@ git status         # ✅ clean, or only intended changes
 | `The web identity token provided could not be validated` | The OIDC provider's `client_id_list` doesn't include the token's audience | `client_id_list` must be `["sts.amazonaws.com"]` in `bootstrap/github-oidc.tf` |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The token's `sub` doesn't match the role's trust policy (wrong branch or event, wrong role ARN variable, or old `sub` format) | Run the OIDC test workflow, compare the printed `sub` to the trust policy, and check which role ARN the variable holds |
 | `Could not load credentials` in Actions | Workflow is missing `permissions: id-token: write` | Add it at the workflow or job level |
+| `terraform fmt -check` *fails in CI* | There are .tf files not properly formatted | run `terraform fmt -recursive` locally and commit |
+| "*No value for required variable render_image_tag*" | `render_image_tag` is missing | set `TF_VAR_render_image_tag` |
+| "*Check image contents*" *fails* | a handler file is missing from `src/render` | verify all handler files `index.mjs render.mjs worker.mjs` exist |
 
 ---
 
