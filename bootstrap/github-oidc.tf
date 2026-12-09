@@ -2,6 +2,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   github_repo = "bnerra/html-to-pdf-service"
+  github_sub   = "repo:bnerra@28910703/html-to-pdf-service@1471275610"
   name_prefix = "html-to-pdf-service"
 }
 
@@ -28,7 +29,7 @@ data "aws_iam_policy_document" "github_plan_trust" {
     condition {
       test = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = ["repo:${local.github_repo}:pull_request"]
+      values = ["${local.github_sub}:pull_request"]
     }
   }
 }
@@ -87,7 +88,7 @@ data "aws_iam_policy_document" "github_deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${local.github_repo}:ref:refs/heads/main"]
+      values   = ["${local.github_sub}:ref:refs/heads/main"]
     }
   }
 }
