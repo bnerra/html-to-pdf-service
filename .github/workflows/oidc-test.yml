@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   whoami:
-    runs-on: unbuntu-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Assume the deploy role
         uses: aws-actions/configure-aws-credentials@v6
