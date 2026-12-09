@@ -1,0 +1,93 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  IMAGE_TAG: ${{ github.sha }}
+  TF_VAR_render_image_tag: ${{ github.sha }}
+  TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+      
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - name: Assume the deploy role
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Look up the ECR repository
+        run: echo "REPO=$(terraform output -raw ecr_repository_url)" >> "$GITHUB_ENV"
+
+      - name: Log in to ECR
+        run: |
+          aws ecr get-login-password --region "$AWS_REGION" |
+            docker login --username AWS --password-stdin "${REPO%%/*}"
+
+      - name: Build image
+        run: docker build --pull --platform linux/amd64 --provenance=false -t "$REPO:$IMAGE_TAG" src/render
+
+      - name: Check image contents
+        run: |
+          docker run --rm --entrypoint ls "$REPO:$IMAGE_TAG" /var/task > files.txt
+          for f in index.mjs render.mjs worker.mjs; do
+            grep -qx "$f" files.txt || { echo "::error::$f is missing from the image"; exit 1; }
+          done
+
+      - name: Push image (skip if it already exists)
+        run: |
+          if aws ecr describe-images --repository-name "${REPO##*/}" \
+               --image-ids imageTag="$IMAGE_TAG" > /dev/null 2>&1; then
+            echo "Image $IMAGE_TAG already exists; skipping push"
+          else
+            docker push "$REPO:$IMAGE_TAG"
+          fi
+
+      - name: Terraform plan
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Add plan to job summary
+        run: |
+          {
+            echo "## Terraform plan"
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Terraform apply
+        run: terraform apply -input=false tfplan
+
+      - name: Smoke test the API
+        run: |
+          URL=$(terraform output -raw render_url)
+          echo "::add-mask::$URL"
+          curl -sS -f -o /dev/null -w "HTTP %{http_code}\n" \
+            --retry 3 --retry-delay 5 --retry-all-errors \
+            -X POST "$URL" -H "Content-Type: application/json" \
+            --data @events/test.json
